@@ -1,0 +1,9 @@
+<!-- Maskable: artwork kept inside the safe zone (center 80%) so platform
+     masks can crop the edges without clipping the mark. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" fill="#0f172a"/>
+  <path d="M168 316 L232 240 L296 284 L364 200" fill="none" stroke="#34d399"
+        stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="364" cy="200" r="18" fill="#34d399"/>
+  <rect x="160" y="344" width="192" height="22" rx="11" fill="#1e293b"/>
+</svg>

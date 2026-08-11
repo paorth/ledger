@@ -1,0 +1,13 @@
+# Netlify reads this from the deploy root. It lives in public/ so it lands in
+# dist/ and therefore survives a drag-and-drop deploy — netlify.toml does NOT,
+# since that stays in the project root and never gets uploaded.
+/*
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: geolocation=(), microphone=(), camera=(), payment=()
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.supabase.co wss://*.supabase.co; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
+
+# Never cache the service worker, or users get stuck on an old build forever.
+/sw.js
+  Cache-Control: no-cache

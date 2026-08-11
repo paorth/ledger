@@ -1,0 +1,36 @@
+name: Bug report
+description: Something isn't working
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never paste real account numbers, access tokens, API keys, or bank
+        statements.** Redact amounts that aren't relevant to the bug.
+  - type: textarea
+    attributes:
+      label: What happened?
+      description: What you expected, and what you got instead.
+    validations: {required: true}
+  - type: textarea
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Go to...
+        2. Click...
+        3. See...
+    validations: {required: true}
+  - type: dropdown
+    attributes:
+      label: Where?
+      options: [Local dev server, Deployed site, Both]
+    validations: {required: true}
+  - type: input
+    attributes:
+      label: Browser and OS
+      placeholder: Safari 18 on iOS 18
+  - type: textarea
+    attributes:
+      label: Console errors
+      description: Browser devtools console, if any.
+      render: shell

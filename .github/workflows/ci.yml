@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      # Unit tests, plus every migration applied to a real Postgres compiled to
+      # WebAssembly. No service containers needed.
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+        env:
+          # Builds need these defined; the values are irrelevant to a build and
+          # are never real credentials.
+          VITE_SUPABASE_URL: https://example.supabase.co
+          VITE_SUPABASE_ANON_KEY: build-time-placeholder
+
+      - name: Check the schema bootstrap is current
+        run: |
+          npm run build:schema
+          if ! git diff --quiet supabase/schema.sql; then
+            echo "::error::supabase/schema.sql is stale. Run 'npm run build:schema' and commit."
+            git diff --stat supabase/schema.sql
+            exit 1
+          fi

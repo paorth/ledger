@@ -1,0 +1,24 @@
+node_modules/
+dist/
+dist-ssr/
+.DS_Store
+
+# Local Supabase keys. The anon key is not secret (RLS is the protection),
+# but the project URL and any service-role key stay out of git regardless.
+.env
+.env.local
+.env.*.local
+
+# Supabase CLI link state — contains the project ref and account email.
+supabase/.temp/
+.supabase/
+
+*.log
+.vite/
+.netlify/
+*.tsbuildinfo
+
+# Personal operating notes: real account names, balances, project identifiers,
+# and the running request tracker. Deliberately not published — see
+# docs/personal/README.md.
+docs/personal/

@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest something
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This app deliberately does less than a commercial product. Features that
+        conflict with the invariants in
+        [ARCHITECTURE.md](../blob/main/docs/ARCHITECTURE.md) are unlikely to land
+        — but say what you're trying to achieve and there may be another way.
+  - type: textarea
+    attributes:
+      label: What are you trying to do?
+      description: The problem, not the solution.
+    validations: {required: true}
+  - type: textarea
+    attributes:
+      label: What would you like to happen?
+    validations: {required: true}
+  - type: textarea
+    attributes:
+      label: How do you work around it today?
