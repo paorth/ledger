@@ -71,7 +71,7 @@ predictions, and budget against predicted, actual, or whichever is greater.
 
 ## Quick start
 
-You need [Node.js 20+](https://nodejs.org) and a free
+You need [Node.js 22.6+](https://nodejs.org) (24 recommended) and a free
 [Supabase](https://supabase.com) account.
 
 ```bash

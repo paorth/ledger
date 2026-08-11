@@ -40,5 +40,8 @@
     "pwa",
     "self-hosted",
     "simplefin"
-  ]
+  ],
+  "engines": {
+    "node": ">=22.6"
+  }
 }

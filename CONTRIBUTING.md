@@ -10,7 +10,9 @@ proposing a change to one.
 
 ## Getting set up
 
-You need Node 20+ and a free Supabase project.
+You need Node 22.6+ and a free Supabase project. The test suites are TypeScript
+run directly by Node, which needs native type stripping — Node 20 cannot run
+them.
 
 ```bash
 npm install
