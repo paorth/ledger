@@ -1,8 +1,8 @@
 blank_issues_enabled: true
 contact_links:
   - name: Security vulnerability
-    url: https://github.com/PLACEHOLDER_OWNER/PLACEHOLDER_REPO/security/advisories/new
+    url: https://github.com/paorth/ledger/security/advisories/new
     about: Report privately. Please do not open a public issue.
   - name: Self-hosting help
-    url: https://github.com/PLACEHOLDER_OWNER/PLACEHOLDER_REPO/blob/main/docs/SELF_HOSTING.md
+    url: https://github.com/paorth/ledger/blob/main/docs/SELF_HOSTING.md
     about: Setup walkthrough and troubleshooting.

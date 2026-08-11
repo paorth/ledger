@@ -75,7 +75,7 @@ You need [Node.js 20+](https://nodejs.org) and a free
 [Supabase](https://supabase.com) account.
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/ledger.git
+git clone https://github.com/paorth/ledger.git
 cd ledger
 npm install
 cp .env.example .env      # fill in from your Supabase project
