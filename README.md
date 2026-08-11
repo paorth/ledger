@@ -1,5 +1,8 @@
 # Ledger
 
+[![CI](https://github.com/paorth/ledger/actions/workflows/ci.yml/badge.svg)](https://github.com/paorth/ledger/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 A self-hosted personal finance tracker. Connects to your banks, imports
 transactions automatically, and holds you to a budget you actually set — on your
 own infrastructure, on free tiers, with your data in a database you control.
