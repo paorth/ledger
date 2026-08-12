@@ -150,5 +150,44 @@ const other = await db.query(
 ok('but the opposite direction on the same account is a separate rule',
    other.rows.length === 1);
 
+// The client saves rules with an upsert. A unique index built on expressions
+// cannot serve as an ON CONFLICT target, which is exactly the bug 0015 fixes —
+// so exercise the real statement, not just the constraint.
+console.log('\n\x1b[1mSaving a rule uses ON CONFLICT (0015)\x1b[0m');
+const upsert = (text, account, dir, cat) => db.query(
+  `insert into public.merchant_rules
+     (user_id, match_text, category_id, account_id, direction, transaction_type, is_explicit)
+   values ($1,$2,$3,$4,$5,'expense',true)
+   on conflict (user_id, match_text, account_id, direction)
+   do update set category_id = excluded.category_id
+   returning id`,
+  [u, text, cat, account, dir]);
+
+try {
+  const first = await upsert('trader joes', null, null, expenseCat);
+  ok('an upsert with a column-list conflict target succeeds', first.rows.length === 1);
+
+  const again = await upsert('trader joes', null, null, expenseCat);
+  ok('re-saving the same rule updates it rather than duplicating',
+     again.rows[0].id === first.rows[0].id);
+
+  const scoped = await upsert('trader joes', checking.id, null, expenseCat);
+  ok('the same words scoped to an account is a different rule',
+     scoped.rows[0].id !== first.rows[0].id);
+
+  const acct = await upsert(null, card.id, 'inflow', expenseCat);
+  const acctAgain = await upsert(null, card.id, 'inflow', expenseCat);
+  ok('an account-only rule upserts on itself too',
+     acct.rows[0].id === acctAgain.rows[0].id);
+
+  const count = await db.query(
+    `select count(*)::int n from public.merchant_rules where user_id=$1
+      and (match_text = 'trader joes' or (match_text is null and account_id = $2))`,
+    [u, card.id]);
+  ok('exactly three rules exist, not five', count.rows[0].n === 3, count.rows[0]);
+} catch (err) {
+  ok(`upsert works — ${err.message}`, false);
+}
+
 console.log(`\n\x1b[1m${pass} passed, ${fail} failed\x1b[0m\n`);
 process.exit(fail ? 1 : 0);
