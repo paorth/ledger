@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase, isConfigured, isRecoveryLink } from './lib/supabase';
+import { forget, refreshStoredToken } from './lib/biometric';
 import { ROUTES, navigate, useRoute, type Route } from './lib/router';
 import Auth from './screens/Auth';
 import Setup from './screens/Setup';
@@ -50,6 +51,14 @@ export default function App() {
       // open a reset form by itself. Without handling it here, the link just
       // drops you on the dashboard and the password is never changed.
       if (event === 'PASSWORD_RECOVERY') setRecovering(true);
+
+      // Supabase rotates the refresh token; the copy behind Face ID has to
+      // follow it or unlocking works once and then fails days later.
+      if (next?.refresh_token && (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN')) {
+        void refreshStoredToken(next.refresh_token);
+      }
+      // Signing out on a device should not leave a usable session behind it.
+      if (event === 'SIGNED_OUT') forget();
     });
     return () => sub.subscription.unsubscribe();
   }, []);

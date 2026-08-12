@@ -1,12 +1,107 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import SetPassword from './SetPassword';
 import type { Session } from '@supabase/supabase-js';
 import { getAccounts, getCategories, getTransactions } from '../lib/db';
 import { centsToInput } from '../lib/money';
 import { supabase } from '../lib/supabase';
 import { navigate } from '../lib/router';
+import {
+  enrol, forget, isBiometricAvailable, isEnrolled, unlockStrength,
+} from '../lib/biometric';
 
 interface Props { session: Session }
+
+/**
+ * Face ID setup. Kept beside the password because that is what it replaces —
+ * and because turning it off must be as findable as turning it on.
+ */
+function BiometricCard({ session }: Props) {
+  const [available, setAvailable] = useState(false);
+  const [enrolled, setEnrolled] = useState(isEnrolled());
+  const [strength, setStrength] = useState(unlockStrength());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  useEffect(() => { void isBiometricAvailable().then(setAvailable); }, []);
+
+  // Nothing to offer on a device without a sensor, or over plain HTTP.
+  if (!available && !enrolled) return null;
+
+  async function enable() {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      // Enrolment stores the CURRENT refresh token, so it has to come from a
+      // live session rather than whatever was cached at page load.
+      const { data, error: sessionError } = await supabase.auth.getSession();
+      const token = data.session?.refresh_token;
+      if (sessionError || !token) throw new Error('Sign in again before turning this on.');
+
+      const got = await enrol(session.user.id, session.user.email ?? '', token);
+      setEnrolled(true);
+      setStrength(got);
+      setNotice(got === 'encrypted'
+        ? 'Face ID is on. Your sign-in is encrypted on this device.'
+        : 'Face ID is on for this device.');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not turn on Face ID.';
+      // A cancelled prompt is not a failure worth a red banner.
+      setError(/cancel|NotAllowed/i.test(message) ? '' : message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function disable() {
+    forget();
+    setEnrolled(false);
+    setStrength(null);
+    setNotice('Face ID is off. The saved sign-in has been erased from this device.');
+  }
+
+  return (
+    <div className="card">
+      <div className="card-head"><h2>Face ID</h2></div>
+
+      {error && <div className="banner error">{error}</div>}
+      {notice && <div className="banner ok">{notice}</div>}
+
+      {enrolled ? (
+        <>
+          <p style={{ color: 'var(--muted)', fontSize: '0.85rem', margin: 0 }}>
+            On for this device — unlock without typing your password.
+          </p>
+          <button className="btn btn-ghost" style={{ marginTop: '0.85rem' }}
+                  onClick={disable} disabled={busy}>
+            Turn off on this device
+          </button>
+          <p style={{ color: 'var(--faint)', fontSize: '0.74rem', marginTop: '0.6rem' }}>
+            {strength === 'encrypted'
+              ? 'Your saved sign-in is encrypted with a key only Face ID can produce.'
+              : "This browser can't encrypt the saved sign-in, so Face ID guards it "
+                + 'without scrambling it. Fine on a phone only you unlock; turn it off '
+                + 'on a shared computer.'}
+          </p>
+        </>
+      ) : (
+        <>
+          <p style={{ color: 'var(--muted)', fontSize: '0.85rem', margin: 0 }}>
+            Skip the password on this device. Your password keeps working, and
+            this only applies here — not on your other devices.
+          </p>
+          <button className="btn btn-ghost" style={{ marginTop: '0.85rem' }}
+                  onClick={enable} disabled={busy}>
+            {busy ? 'Waiting for Face ID…' : 'Turn on for this device'}
+          </button>
+          <p style={{ color: 'var(--faint)', fontSize: '0.74rem', marginTop: '0.6rem' }}>
+            On iPhone, add the app to your Home Screen first — Face ID is
+            unavailable to a page running in a Safari tab.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
 
 /** CSV escaping: quote everything, double any embedded quotes. */
 function csvCell(value: string | number | null): string {
@@ -93,6 +188,8 @@ export default function Settings({ session }: Props) {
           Changes it here and now — no email round trip.
         </p>
       </div>
+
+      <BiometricCard session={session} />
 
       <div className="card">
         <div className="card-head"><h2>Customize</h2></div>
