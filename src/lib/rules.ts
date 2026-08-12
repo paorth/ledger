@@ -129,3 +129,61 @@ export async function applyRuleToExisting(
   fail(error);
   return data?.length ?? 0;
 }
+
+// ─────────────────────────────────────────────────────────────────────────
+// Transfer rules — "payments to this card come out of that checking account."
+//
+// Distinct from merchant rules: those classify one transaction, these pair two.
+// ─────────────────────────────────────────────────────────────────────────
+
+export interface TransferRule {
+  id: string;
+  name: string;
+  trigger_account_id: string;
+  trigger_direction: 'inflow' | 'outflow';
+  counterpart_account_id: string;
+  match_text: string | null;
+  min_amount_cents: number;
+  active: boolean;
+}
+
+export interface TransferRuleInput {
+  name: string;
+  triggerAccountId: string;
+  triggerDirection: 'inflow' | 'outflow';
+  counterpartAccountId: string;
+  matchText: string | null;
+  minAmountCents: number;
+}
+
+export async function getTransferRules(): Promise<TransferRule[]> {
+  const { data, error } = await supabase
+    .from('transfer_rules')
+    .select('id, name, trigger_account_id, trigger_direction, counterpart_account_id, match_text, min_amount_cents, active')
+    .order('name');
+  fail(error);
+  return (data ?? []) as TransferRule[];
+}
+
+export async function saveTransferRule(
+  userId: string, r: TransferRuleInput, id?: string,
+): Promise<void> {
+  const row = {
+    user_id: userId,
+    name: r.name.trim(),
+    trigger_account_id: r.triggerAccountId,
+    trigger_direction: r.triggerDirection,
+    counterpart_account_id: r.counterpartAccountId,
+    match_text: r.matchText?.trim() || null,
+    min_amount_cents: r.minAmountCents,
+  };
+  const { error } = id
+    ? await supabase.from('transfer_rules').update(row).eq('id', id)
+    : await supabase.from('transfer_rules').insert(row);
+  fail(error);
+}
+
+export async function deleteTransferRule(id: string): Promise<void> {
+  const { error } = await supabase.from('transfer_rules').delete().eq('id', id);
+  fail(error);
+}

@@ -1,7 +1,12 @@
 import { useState } from 'react';
 import { getAccounts, getCategories } from '../lib/db';
 import { navigate } from '../lib/router';
-import { applyRuleToExisting, deleteRule, getRules, saveRule, type TransactionRule } from '../lib/rules';
+import {
+  applyRuleToExisting, deleteRule, deleteTransferRule, getRules, getTransferRules,
+  saveRule, saveTransferRule,
+  type TransactionRule, type TransferRule,
+} from '../lib/rules';
+import { centsToInput, formatCents, parseCents } from '../lib/money';
 import { useAsync } from '../lib/useAsync';
 import type { Account, Category } from '../lib/types';
 
@@ -23,14 +28,15 @@ const TYPE_LABEL: Record<string, string> = {
 export default function Rules({ userId, version, onChanged }: Props) {
   const [localVersion, setLocalVersion] = useState(0);
   const [editing, setEditing] = useState<TransactionRule | 'new' | null>(null);
+  const [editingTransfer, setEditingTransfer] = useState<TransferRule | 'new' | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
   const state = useAsync(async () => {
-    const [rules, categories, accounts] = await Promise.all([
-      getRules(), getCategories(), getAccounts(),
+    const [rules, categories, accounts, transfers] = await Promise.all([
+      getRules(), getCategories(), getAccounts(), getTransferRules(),
     ]);
-    return { rules, categories, accounts };
+    return { rules, categories, accounts, transfers };
   }, [userId, version, localVersion]);
 
   const reload = () => { setLocalVersion((v) => v + 1); onChanged(); };
@@ -38,7 +44,7 @@ export default function Rules({ userId, version, onChanged }: Props) {
   if (state.loading) return <div className="screen"><div className="spinner" /></div>;
   if (state.error) return <div className="screen"><div className="banner error">{state.error}</div></div>;
 
-  const { rules, categories, accounts } = state.data!;
+  const { rules, categories, accounts, transfers } = state.data!;
   const named = (id: string | null) => categories.find((c) => c.id === id)?.name ?? null;
   const accountName = (id: string | null) => accounts.find((a) => a.id === id)?.name ?? null;
 
@@ -94,6 +100,49 @@ export default function Rules({ userId, version, onChanged }: Props) {
         confirmation — they save the typing, not the checking.
       </p>
 
+      <div className="screen-head" style={{ marginTop: '1.5rem' }}>
+        <div>
+          <span className="eyebrow">Paired</span>
+          <h1 style={{ fontSize: '1.3rem' }}>Transfers</h1>
+        </div>
+      </div>
+
+      <p style={{ color: 'var(--faint)', fontSize: '0.74rem', marginTop: 0 }}>
+        When you pay a card, the money leaves one of your accounts and lands on
+        another. Neither side is spending. Tell the app which account pays which
+        card and it pairs them for you.
+      </p>
+
+      <button className="btn" onClick={() => setEditingTransfer('new')}>
+        Add transfer rule
+      </button>
+
+      <div className="card">
+        {transfers.length === 0 ? (
+          <p className="empty">
+            No transfer rules yet. A common one: “payments to my credit card come
+            out of checking.”
+          </p>
+        ) : transfers.map((t) => (
+          <div className="row row-tappable" key={t.id}
+               role="button" tabIndex={0}
+               onClick={() => setEditingTransfer(t)}
+               onKeyDown={(e) => { if (e.key === 'Enter') setEditingTransfer(t); }}>
+            <div className="grow">
+              <div className="title truncate">{t.name}</div>
+              <div className="sub truncate">
+                {t.trigger_direction === 'inflow' ? 'Money into' : 'Money out of'}{' '}
+                {accountName(t.trigger_account_id) ?? '—'}
+                {' → '}{accountName(t.counterpart_account_id) ?? '—'}
+                {t.match_text && ` · “${t.match_text}”`}
+                {t.min_amount_cents > 0 && ` · over ${formatCents(t.min_amount_cents)}`}
+              </div>
+            </div>
+            <span style={{ color: 'var(--faint)' }} aria-hidden="true">›</span>
+          </div>
+        ))}
+      </div>
+
       {editing && (
         <RuleSheet
           userId={userId}
@@ -109,6 +158,24 @@ export default function Rules({ userId, version, onChanged }: Props) {
           }}
           onDeleted={() => { setEditing(null); setMessage('Rule removed.'); reload(); }}
           onCancel={() => setEditing(null)}
+          onError={setError}
+        />
+      )}
+
+      {editingTransfer && (
+        <TransferSheet
+          userId={userId}
+          rule={editingTransfer === 'new' ? null : editingTransfer}
+          accounts={accounts}
+          onSaved={() => {
+            setEditingTransfer(null);
+            setMessage('Transfer rule saved · it applies from the next sync.');
+            reload();
+          }}
+          onDeleted={() => {
+            setEditingTransfer(null); setMessage('Transfer rule removed.'); reload();
+          }}
+          onCancel={() => setEditingTransfer(null)}
           onError={setError}
         />
       )}
@@ -228,6 +295,169 @@ function RuleSheet({ userId, rule, categories, accounts, onSaved, onDeleted, onC
               setBusy(true);
               try { await deleteRule(rule.id); onDeleted(); }
               catch (err) { onError(err instanceof Error ? err.message : 'Could not remove.'); setBusy(false); }
+            }}>
+              Remove
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A transfer rule. Worded as a sentence rather than a form, because "trigger
+ * direction" and "counterpart account" mean nothing to someone who just wants
+ * their card payments to stop counting as income.
+ */
+function TransferSheet({ userId, rule, accounts, onSaved, onDeleted, onCancel, onError }: {
+  userId: string;
+  rule: TransferRule | null;
+  accounts: Account[];
+  onSaved: () => void;
+  onDeleted: () => void;
+  onCancel: () => void;
+  onError: (m: string) => void;
+}) {
+  const cards = accounts.filter((a) => a.kind === 'credit_card' || a.kind === 'loan');
+  const [triggerId, setTriggerId] = useState(
+    rule?.trigger_account_id ?? cards[0]?.id ?? accounts[0]?.id ?? '');
+  const [counterpartId, setCounterpartId] = useState(
+    rule?.counterpart_account_id
+    ?? accounts.find((a) => a.kind === 'checking' && a.id !== triggerId)?.id
+    ?? accounts.find((a) => a.id !== triggerId)?.id ?? '');
+  const [direction, setDirection] = useState<'inflow' | 'outflow'>(
+    rule?.trigger_direction ?? 'inflow');
+  const [matchText, setMatchText] = useState(rule?.match_text ?? '');
+  const [minAmount, setMinAmount] = useState(
+    rule ? centsToInput(rule.min_amount_cents) : '10.00');
+  const [name, setName] = useState(rule?.name ?? '');
+  const [busy, setBusy] = useState(false);
+
+  const trigger = accounts.find((a) => a.id === triggerId);
+  const counterpart = accounts.find((a) => a.id === counterpartId);
+  const minCents = parseCents(minAmount) ?? 0;
+  // The database rejects an account transferring to itself; catch it here so
+  // the user gets a sentence rather than a constraint name.
+  const sameAccount = triggerId === counterpartId;
+  const valid = triggerId && counterpartId && !sameAccount && minCents >= 0;
+
+  const suggested = trigger && counterpart
+    ? `${trigger.name} paid from ${counterpart.name}` : '';
+
+  async function save() {
+    if (!valid) return;
+    setBusy(true);
+    try {
+      await saveTransferRule(userId, {
+        name: name.trim() || suggested,
+        triggerAccountId: triggerId,
+        triggerDirection: direction,
+        counterpartAccountId: counterpartId,
+        matchText: matchText || null,
+        minAmountCents: minCents,
+      }, rule?.id);
+      onSaved();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Could not save the rule.');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="sheet-backdrop" onClick={onCancel}>
+      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-grip" aria-hidden="true" />
+        <div className="card-head">
+          <h2>{rule ? 'Edit transfer rule' : 'New transfer rule'}</h2>
+        </div>
+
+        <div className="field" style={{ marginBottom: '0.85rem' }}>
+          <label htmlFor="tr-trigger">When money moves on</label>
+          <select id="tr-trigger" value={triggerId}
+                  onChange={(e) => setTriggerId(e.target.value)}>
+            {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+        </div>
+
+        <div className="field" style={{ marginBottom: '0.85rem' }}>
+          <span className="label">In which direction</span>
+          <div className="seg">
+            <button type="button" className={direction === 'inflow' ? 'active' : ''}
+                    onClick={() => setDirection('inflow')}>
+              Into it (a payment)
+            </button>
+            <button type="button" className={direction === 'outflow' ? 'active' : ''}
+                    onClick={() => setDirection('outflow')}>
+              Out of it
+            </button>
+          </div>
+          <span style={{ fontSize: '0.72rem', color: 'var(--faint)' }}>
+            Paying a credit card shows up as money arriving on the card, so
+            that's “into it”.
+          </span>
+        </div>
+
+        <div className="field" style={{ marginBottom: '0.85rem' }}>
+          <label htmlFor="tr-counterpart">The other side is</label>
+          <select id="tr-counterpart" value={counterpartId}
+                  onChange={(e) => setCounterpartId(e.target.value)}>
+            {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+          {sameAccount && (
+            <span style={{ fontSize: '0.72rem', color: 'var(--neg)' }}>
+              Pick a different account — money can't transfer to itself.
+            </span>
+          )}
+        </div>
+
+        <div className="grid-2" style={{ marginBottom: '0.85rem' }}>
+          <div className="field">
+            <label htmlFor="tr-min">Only over</label>
+            <input id="tr-min" className="mono" inputMode="decimal" value={minAmount}
+                   onChange={(e) => setMinAmount(e.target.value)} placeholder="10.00" />
+            <span style={{ fontSize: '0.72rem', color: 'var(--faint)' }}>
+              Stops a small refund being read as a payment.
+            </span>
+          </div>
+          <div className="field">
+            <label htmlFor="tr-match">Only if it says (optional)</label>
+            <input id="tr-match" value={matchText} autoComplete="off"
+                   onChange={(e) => setMatchText(e.target.value)} placeholder="autopay" />
+          </div>
+        </div>
+
+        <div className="field" style={{ marginBottom: '1rem' }}>
+          <label htmlFor="tr-name">Call it</label>
+          <input id="tr-name" value={name} autoComplete="off"
+                 onChange={(e) => setName(e.target.value)} placeholder={suggested} />
+        </div>
+
+        {trigger && counterpart && !sameAccount && (
+          <div className="banner info" style={{ marginBottom: '0.85rem' }}>
+            Money {direction === 'inflow' ? 'arriving on' : 'leaving'}{' '}
+            <strong>{trigger.name}</strong>
+            {minCents > 0 && <> over <strong className="mono">{formatCents(minCents)}</strong></>}
+            {matchText && <> saying “{matchText}”</>}
+            {' '}pairs with <strong>{counterpart.name}</strong> and counts as
+            neither income nor spending.
+          </div>
+        )}
+
+        <button className="btn" onClick={save} disabled={!valid || busy}>
+          {busy ? 'Saving…' : 'Save transfer rule'}
+        </button>
+        <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.6rem' }}>
+          <button className="btn btn-ghost" onClick={onCancel} disabled={busy}>Cancel</button>
+          {rule && (
+            <button className="btn btn-ghost" disabled={busy} onClick={async () => {
+              if (!confirm(`Remove "${rule.name}"?`)) return;
+              setBusy(true);
+              try { await deleteTransferRule(rule.id); onDeleted(); }
+              catch (err) {
+                onError(err instanceof Error ? err.message : 'Could not remove.');
+                setBusy(false);
+              }
             }}>
               Remove
             </button>

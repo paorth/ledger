@@ -8,9 +8,9 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
-    "test": "node --test src/lib/*.test.ts supabase/functions/_shared/*.test.ts && node supabase/tests/verify-schema.mjs && node supabase/tests/verify-sync.mjs && node supabase/tests/verify-goals.mjs && node supabase/tests/verify-percent-budget.mjs && node supabase/tests/verify-confirmation.mjs && node supabase/tests/verify-bank-balance.mjs && node supabase/tests/verify-bootstrap.mjs",
+    "test": "node --test src/lib/*.test.ts supabase/functions/_shared/*.test.ts && node supabase/tests/verify-schema.mjs && node supabase/tests/verify-sync.mjs && node supabase/tests/verify-goals.mjs && node supabase/tests/verify-percent-budget.mjs && node supabase/tests/verify-confirmation.mjs && node supabase/tests/verify-bank-balance.mjs && node supabase/tests/verify-transfers.mjs && node supabase/tests/verify-bootstrap.mjs",
     "test:unit": "node --test src/lib/*.test.ts supabase/functions/_shared/*.test.ts",
-    "test:schema": "node supabase/tests/verify-schema.mjs && node supabase/tests/verify-sync.mjs && node supabase/tests/verify-goals.mjs && node supabase/tests/verify-percent-budget.mjs && node supabase/tests/verify-confirmation.mjs && node supabase/tests/verify-bank-balance.mjs && node supabase/tests/verify-bootstrap.mjs",
+    "test:schema": "node supabase/tests/verify-schema.mjs && node supabase/tests/verify-sync.mjs && node supabase/tests/verify-goals.mjs && node supabase/tests/verify-percent-budget.mjs && node supabase/tests/verify-confirmation.mjs && node supabase/tests/verify-bank-balance.mjs && node supabase/tests/verify-transfers.mjs && node supabase/tests/verify-bootstrap.mjs",
     "build:schema": "node scripts/build-schema.mjs"
   },
   "dependencies": {

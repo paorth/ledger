@@ -18,6 +18,10 @@ import {
   decodeSetupToken, mapTransaction, matchRule,
   type SimpleFinResponse,
 } from '../_shared/simplefin.ts';
+import {
+  planTransfer, PAIR_WINDOW_DAYS,
+  type TransferRuleLike, type TxLike,
+} from '../_shared/transfers.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -249,12 +253,27 @@ async function pull(
   const accounts = payload.accounts ?? [];
 
   // Reference data, fetched once rather than per transaction.
-  const [{ data: categories }, { data: rules }, { data: accountRows }] = await Promise.all([
+  const [
+    { data: categories }, { data: rules }, { data: accountRows },
+    { data: transferRules }, { data: syncedAccountRows },
+  ] = await Promise.all([
     admin.from('categories').select('id, name, kind').eq('user_id', userId),
     admin.from('merchant_rules')
       .select('match_text, category_id, account_id, transaction_type').eq('user_id', userId),
     admin.from('accounts').select('id, kind').eq('user_id', userId),
+    admin.from('transfer_rules')
+      .select('id, trigger_account_id, trigger_direction, counterpart_account_id, match_text, min_amount_cents')
+      .eq('user_id', userId).eq('active', true),
+    // Which accounts a bank already reports on. An account with its own feed
+    // will describe its side of a transfer itself; one without never will.
+    admin.from('sync_accounts')
+      .select('account_id').eq('user_id', userId).eq('ignored', false)
+      .not('account_id', 'is', null),
   ]);
+
+  const syncedAccountIds = new Set(
+    (syncedAccountRows ?? []).map((r) => r.account_id as string),
+  );
 
   const liabilityKinds = new Set(['credit_card', 'loan']);
   const accountKind = new Map((accountRows ?? []).map((a) => [a.id, a.kind as string]));
@@ -271,6 +290,9 @@ async function pull(
   let imported = 0;
   let skipped = 0;
   let unlinked = 0;
+  // Collected across all accounts, because pairing the two halves of a transfer
+  // needs to see rows imported for a different account in this same run.
+  const freshlyImported: TxLike[] = [];
 
   for (const account of accounts) {
     if (!account?.id) continue;
@@ -382,20 +404,113 @@ async function pull(
       };
     });
 
-    const { error, count } = await admin
+    const { data: inserted, error } = await admin
       .from('transactions')
-      .insert(rows, { count: 'exact' });
+      .insert(rows)
+      .select('id, account_id, amount_cents, occurred_on, description, transfer_group_id');
     if (error) throw new Error(`Import failed: ${error.message}`);
-    imported += count ?? rows.length;
+    imported += inserted?.length ?? rows.length;
+    freshlyImported.push(...(inserted ?? []) as TxLike[]);
   }
+
+  const transfersLinked = await applyTransferRules(
+    admin, userId, freshlyImported,
+    (transferRules ?? []) as TransferRuleLike[], syncedAccountIds,
+  );
 
   return {
     imported,
     skipped,
+    transfers_linked: transfersLinked,
     unlinked_accounts: unlinked,
     provider_errors: providerErrors,
     accounts_seen: accounts.length,
   };
+}
+
+/**
+ * Turns card payments into transfers, per the user's transfer rules.
+ *
+ * Runs after the import rather than inline, because pairing needs to see the
+ * counterpart account's transactions — which may have arrived in this same
+ * sync, on an account processed earlier or later.
+ *
+ * Returns how many transfers were formed.
+ */
+async function applyTransferRules(
+  admin: SupabaseClient,
+  userId: string,
+  imported: TxLike[],
+  transferRules: TransferRuleLike[],
+  syncedAccountIds: Set<string>,
+): Promise<number> {
+  if (transferRules.length === 0 || imported.length === 0) return 0;
+
+  // Only the accounts a rule could actually point at, and only recently —
+  // pairing never reaches back further than the window allows.
+  const counterpartIds = [...new Set(transferRules.map((r) => r.counterpart_account_id))];
+  const oldest = imported.reduce((min, t) => (t.occurred_on < min ? t.occurred_on : min),
+                                 imported[0].occurred_on);
+  const from = new Date(new Date(oldest + 'T00:00:00Z').getTime()
+                        - PAIR_WINDOW_DAYS * 86_400_000)
+    .toISOString().slice(0, 10);
+
+  const { data: candidateRows } = await admin
+    .from('transactions')
+    .select('id, account_id, amount_cents, occurred_on, description, transfer_group_id')
+    .eq('user_id', userId)
+    .in('account_id', counterpartIds)
+    .gte('occurred_on', from);
+
+  // Mutated as we go, so two imports can't both claim the same counterpart.
+  const candidates = (candidateRows ?? []) as TxLike[];
+  let linked = 0;
+
+  for (const tx of imported) {
+    const plan = planTransfer(transferRules, tx, candidates,
+                              (id) => syncedAccountIds.has(id));
+    if (plan.action === 'none') continue;
+
+    const groupId = crypto.randomUUID();
+
+    // The imported side becomes a transfer: no category, never spending.
+    const { error: triggerErr } = await admin.from('transactions')
+      .update({ type: 'transfer', category_id: null, transfer_group_id: groupId })
+      .eq('id', tx.id);
+    if (triggerErr) continue;
+
+    if (plan.action === 'pair') {
+      const { error } = await admin.from('transactions')
+        .update({ type: 'transfer', category_id: null, transfer_group_id: groupId })
+        .eq('id', plan.counterpartId);
+      if (!error) {
+        // Claimed — nothing else may pair with it.
+        const claimed = candidates.find((c) => c.id === plan.counterpartId);
+        if (claimed) claimed.transfer_group_id = groupId;
+        linked++;
+      }
+      continue;
+    }
+
+    // Nothing will ever report the other side, so write it. 'derived' and
+    // unconfirmed, like everything the app invents.
+    const { data: created } = await admin.from('transactions').insert({
+      user_id: userId,
+      account_id: plan.rule.counterpart_account_id,
+      category_id: null,
+      type: 'transfer',
+      amount_cents: -tx.amount_cents,
+      occurred_on: tx.occurred_on,
+      description: tx.description,
+      transfer_group_id: groupId,
+      source: 'derived',
+    }).select('id, account_id, amount_cents, occurred_on, description, transfer_group_id');
+
+    if (created?.[0]) candidates.push(created[0] as TxLike);
+    linked++;
+  }
+
+  return linked;
 }
 
 /**
