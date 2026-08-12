@@ -259,7 +259,8 @@ async function pull(
   ] = await Promise.all([
     admin.from('categories').select('id, name, kind').eq('user_id', userId),
     admin.from('merchant_rules')
-      .select('match_text, category_id, account_id, transaction_type').eq('user_id', userId),
+      .select('match_text, category_id, account_id, direction, transaction_type')
+      .eq('user_id', userId),
     admin.from('accounts').select('id, kind').eq('user_id', userId),
     admin.from('transfer_rules')
       .select('id, trigger_account_id, trigger_direction, counterpart_account_id, match_text, min_amount_cents')
@@ -347,7 +348,8 @@ async function pull(
     const rows = fresh.map((t) => {
       // Scoped to the account being imported, so a rule Parker set for SoFi
       // cannot reclassify a lookalike description in BMO.
-      const matched = matchRule(rules ?? [], t.description, syncAccount.account_id);
+      const matched = matchRule(
+        rules ?? [], t.description, syncAccount.account_id, t.amount_cents);
       const learned = matched?.category_id ?? null;
 
       /**

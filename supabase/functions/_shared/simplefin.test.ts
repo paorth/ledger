@@ -122,3 +122,61 @@ test('longer match text still wins within the same scope', () => {
   ];
   assert.equal(matchRule(rules, 'COSTCO GAS #55 FORT COLLINS')?.category_id, 'gas');
 });
+
+test('an account-only rule matches anything in that account', () => {
+  // Parker: "if a payment goes to this account it is always investment."
+  const rules = [
+    { match_text: null, category_id: 'investments', account_id: 'brokerage',
+      direction: 'inflow' as const, transaction_type: 'expense' as const },
+  ];
+  assert.equal(matchRule(rules, 'ACH TRANSFER 8842', 'brokerage', 50_000)?.category_id,
+               'investments');
+  assert.equal(matchRule(rules, 'literally anything', 'brokerage', 100)?.category_id,
+               'investments');
+});
+
+test('direction is respected — money out is not a contribution', () => {
+  const rules = [
+    { match_text: null, category_id: 'investments', account_id: 'brokerage',
+      direction: 'inflow' as const },
+  ];
+  assert.equal(matchRule(rules, 'WITHDRAWAL', 'brokerage', -50_000), null);
+});
+
+test('an account-only rule never leaks into another account', () => {
+  const rules = [
+    { match_text: null, category_id: 'investments', account_id: 'brokerage' },
+  ];
+  assert.equal(matchRule(rules, 'ACH TRANSFER', 'checking', 50_000), null);
+});
+
+test('a named merchant still beats a blanket account rule', () => {
+  // The blanket rule is a default for the account, not an override of a rule
+  // that names the merchant outright.
+  const rules = [
+    { match_text: null, category_id: 'investments', account_id: 'brokerage' },
+    { match_text: 'advisor fee', category_id: 'fees', account_id: null },
+  ];
+  assert.equal(matchRule(rules, 'ADVISOR FEE Q3', 'brokerage', -2_500)?.category_id, 'fees');
+});
+
+test('text plus account beats text alone', () => {
+  const rules = [
+    { match_text: 'deposit', category_id: 'misc', account_id: null },
+    { match_text: 'deposit', category_id: 'wages', account_id: 'sofi' },
+  ];
+  assert.equal(matchRule(rules, 'DEPOSIT', 'sofi')?.category_id, 'wages');
+});
+
+test('a rule with neither text nor account is ignored', () => {
+  // The database rejects this, but the matcher must not honour one either.
+  const rules = [{ match_text: null, category_id: 'everything', account_id: null }];
+  assert.equal(matchRule(rules, 'anything at all', 'brokerage', 100), null);
+});
+
+test('an unknown description still matches an account-only rule', () => {
+  // Short/empty descriptions bail out of text matching; that must not also
+  // disable account rules, which do not care about the words.
+  const rules = [{ match_text: null, category_id: 'investments', account_id: 'brokerage' }];
+  assert.equal(matchRule(rules, '', 'brokerage', 100)?.category_id, 'investments');
+});

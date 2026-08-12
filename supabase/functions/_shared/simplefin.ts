@@ -127,53 +127,79 @@ export function normalizeMerchant(description: string): string {
 }
 
 export interface MerchantRuleLike {
-  match_text: string;
+  /** null means "anything in this account" — the account is the whole rule. */
+  match_text: string | null;
   category_id: string | null;
   /** null (or absent) means the rule applies in any account. */
   account_id?: string | null;
+  /** null (or absent) matches money moving either way. */
+  direction?: 'inflow' | 'outflow' | null;
   transaction_type?: 'expense' | 'income' | 'adjustment' | null;
 }
 
 /**
- * Finds the rule that should apply to an imported description, or null.
+ * Finds the rule that should apply to an imported transaction, or null.
  *
  * Returns the whole rule, not just its category: a rule also carries the
  * transaction *type*, and looking that up separately by category is wrong when
  * two rules share a category.
  *
- * Precedence, in order:
- *   1. An account-scoped rule beats a general one. "Deposit" in SoFi is
- *      reliably a paycheck; the same word in BMO could be anything.
- *   2. Longer match text beats shorter — "costco gas" over "costco".
- *   3. An exact match beats a containment match.
+ * Precedence, most specific first:
+ *   1. Text AND account — the narrowest claim anyone can make.
+ *   2. Text alone. A named merchant is a statement about *this* transaction.
+ *   3. Account alone — a blanket "anything landing here is X". Deliberately
+ *      last: it is a default for the account, so a rule naming the merchant
+ *      should still win. A blanket rule quietly overriding a specific one is
+ *      the kind of surprise that makes people stop trusting rules.
+ *
+ * Within a tier, longer match text wins ("costco gas" over "costco"), and an
+ * exact match beats a containment match.
  */
 export function matchRule(
-  rules: MerchantRuleLike[], description: string, accountId?: string | null,
+  rules: MerchantRuleLike[],
+  description: string,
+  accountId?: string | null,
+  amountCents?: number,
 ): MerchantRuleLike | null {
   const key = normalizeMerchant(description);
-  if (key.length < 3) return null;
 
-  // A rule bound to another account must never fire here.
-  const eligible = rules.filter(
-    (r) => r.account_id == null || r.account_id === accountId,
-  );
+  const eligible = rules.filter((r) => {
+    // A rule bound to another account must never fire here.
+    if (r.account_id != null && r.account_id !== accountId) return false;
 
-  const scoped = (r: MerchantRuleLike) => (r.account_id == null ? 0 : 1);
+    // "Goes TO this account" must not capture money coming out of it.
+    if (r.direction && amountCents !== undefined) {
+      const moving = amountCents > 0 ? 'inflow' : 'outflow';
+      if (r.direction !== moving) return false;
+    }
 
-  const candidates = eligible
-    .filter((r) => r.match_text.length >= 3
-      && (r.match_text === key || key.includes(r.match_text)))
-    .sort((a, b) =>
-      scoped(b) - scoped(a)
-      || b.match_text.length - a.match_text.length
-      || Number(b.match_text === key) - Number(a.match_text === key));
+    if (r.match_text == null) {
+      // An account-only rule needs an account to be about.
+      return r.account_id != null;
+    }
+    if (key.length < 3 || r.match_text.length < 3) return false;
+    return r.match_text === key || key.includes(r.match_text);
+  });
 
-  return candidates[0] ?? null;
+  if (eligible.length === 0) return null;
+
+  const tier = (r: MerchantRuleLike) =>
+    r.match_text != null && r.account_id != null ? 3
+    : r.match_text != null ? 2
+    : 1;
+
+  return eligible.reduce((best, r) => {
+    if (tier(r) !== tier(best)) return tier(r) > tier(best) ? r : best;
+    const len = (x: MerchantRuleLike) => x.match_text?.length ?? 0;
+    if (len(r) !== len(best)) return len(r) > len(best) ? r : best;
+    return r.match_text === key && best.match_text !== key ? r : best;
+  });
 }
 
 /** Finds a learned category for an imported description, or null. */
 export function matchCategory(
-  rules: MerchantRuleLike[], description: string, accountId?: string | null,
+  rules: MerchantRuleLike[], description: string,
+  accountId?: string | null, amountCents?: number,
 ): string | null {
-  return matchRule(rules, description, accountId)?.category_id ?? null;
+  return matchRule(rules, description, accountId, amountCents)?.category_id ?? null;
 }

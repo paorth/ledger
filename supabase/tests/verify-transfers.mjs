@@ -119,5 +119,36 @@ const stillZero = await db.query(
      from public.budget_status where user_id=$1 and year=2026 and month=8`, [u]);
 ok('and STILL is not spending', Number(stillZero.rows[0].spent) === 0);
 
+console.log('\n\x1b[1mAccount-only rules (0014)\x1b[0m');
+const expenseCat = (await db.query(
+  `select id from public.categories where user_id=$1 and kind='expense' limit 1`, [u])).rows[0].id;
+
+const acctOnly = await db.query(
+  `insert into public.merchant_rules (user_id, match_text, category_id, account_id, direction, transaction_type)
+   values ($1, null, $2, $3, 'inflow', 'expense') returning id`,
+  [u, expenseCat, checking.id]);
+ok('a rule with no match text is allowed when it names an account', acctOnly.rows.length === 1);
+
+try {
+  await db.query(
+    `insert into public.merchant_rules (user_id, match_text, category_id, account_id, transaction_type)
+     values ($1, null, $2, null, 'expense')`, [u, expenseCat]);
+  ok('a rule with neither text nor account is rejected', false);
+} catch { ok('a rule with neither text nor account is rejected', true); }
+
+try {
+  await db.query(
+    `insert into public.merchant_rules (user_id, match_text, category_id, account_id, direction, transaction_type)
+     values ($1, null, $2, $3, 'inflow', 'expense')`, [u, expenseCat, checking.id]);
+  ok('the same account-only rule cannot be added twice', false);
+} catch { ok('the same account-only rule cannot be added twice', true); }
+
+const other = await db.query(
+  `insert into public.merchant_rules (user_id, match_text, category_id, account_id, direction, transaction_type)
+   values ($1, null, $2, $3, 'outflow', 'expense') returning id`,
+  [u, expenseCat, checking.id]);
+ok('but the opposite direction on the same account is a separate rule',
+   other.rows.length === 1);
+
 console.log(`\n\x1b[1m${pass} passed, ${fail} failed\x1b[0m\n`);
 process.exit(fail ? 1 : 0);

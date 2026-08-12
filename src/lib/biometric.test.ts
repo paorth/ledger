@@ -100,6 +100,6 @@ test('a tampered ciphertext is rejected, not silently accepted', async () => {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = new Uint8Array(
     await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes(TOKEN)));
-  ct[4] ^= 0xff;
+  ct[4] = (ct[4] ?? 0) ^ 0xff;
   await assert.rejects(() => crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct));
 });

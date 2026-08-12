@@ -194,6 +194,8 @@ function RuleSheet({ userId, rule, categories, accounts, onSaved, onDeleted, onC
   onError: (m: string) => void;
 }) {
   const [matchText, setMatchText] = useState(rule?.match_text ?? '');
+  const [direction, setDirection] = useState<'' | 'inflow' | 'outflow'>(
+    rule?.direction ?? '');
   const [type, setType] = useState<'expense' | 'income' | 'adjustment'>(
     rule?.transaction_type ?? 'expense');
   const [categoryId, setCategoryId] = useState(rule?.category_id ?? '');
@@ -204,20 +206,28 @@ function RuleSheet({ userId, rule, categories, accounts, onSaved, onDeleted, onC
 
   const needsCategory = type !== 'adjustment';
   const options = categories.filter((c) => (type === 'income') === (c.kind === 'income'));
-  const valid = matchText.trim().length >= 3 && (!needsCategory || categoryId);
+
+  // A rule needs a subject: the words, the account, or both. With neither it
+  // would reclassify every transaction the user has.
+  const hasText = matchText.trim().length >= 3;
+  const hasAccount = Boolean(accountId);
+  const valid = (hasText || hasAccount) && (!needsCategory || categoryId)
+    && (matchText.trim().length === 0 || hasText);
 
   async function save() {
     if (!valid) return;
     setBusy(true);
     try {
       await saveRule(userId, {
-        matchText,
+        matchText: matchText.trim() || undefined,
         type,
         categoryId: needsCategory ? categoryId : null,
         accountId: accountId || null,
+        direction: direction || null,
       });
       const applied = await applyRuleToExisting(
-        matchText, type, needsCategory ? categoryId : null, accountId || null);
+        matchText.trim() || null, type, needsCategory ? categoryId : null,
+        accountId || null, direction || null);
       onSaved(applied);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Could not save the rule.');
@@ -232,13 +242,17 @@ function RuleSheet({ userId, rule, categories, accounts, onSaved, onDeleted, onC
         <div className="card-head"><h2>{rule ? 'Edit rule' : 'New rule'}</h2></div>
 
         <div className="field" style={{ marginBottom: '0.85rem' }}>
-          <label htmlFor="rule-text">When the description contains</label>
+          <label htmlFor="rule-text">
+            When the description contains {hasAccount && <span style={{ color: 'var(--faint)', textTransform: 'none', letterSpacing: 0 }}>(optional)</span>}
+          </label>
           <input id="rule-text" value={matchText} autoFocus autoComplete="off"
                  onChange={(e) => setMatchText(e.target.value)}
-                 placeholder="paycheck from job" />
+                 placeholder={hasAccount ? 'Leave empty for anything' : 'paycheck from job'} />
           <span style={{ fontSize: '0.72rem', color: 'var(--faint)' }}>
-            Keep it short and distinctive. Store numbers, cities and card digits
-            change month to month — “lima coffee” beats “SQ *LIMA COFFEE #14 FORT COLLINS”.
+            {hasAccount && !hasText
+              ? 'Empty means every transaction in that account matches — the account is the rule.'
+              : 'Keep it short and distinctive. Store numbers, cities and card digits change '
+                + 'month to month — “lima coffee” beats “SQ *LIMA COFFEE #14 FORT COLLINS”.'}
           </span>
         </div>
 
@@ -281,9 +295,28 @@ function RuleSheet({ userId, rule, categories, accounts, onSaved, onDeleted, onC
           <span style={{ fontSize: '0.72rem', color: 'var(--faint)' }}>
             Pin it to one account when the same wording means different things
             elsewhere — “Deposit” in SoFi might always be your paycheck, while in
-            checking it could be anything.
+            checking it could be anything. With no words above, everything in the
+            account matches.
           </span>
         </div>
+
+        {hasAccount && (
+          <div className="field" style={{ marginBottom: '1rem' }}>
+            <span className="label">Which way is the money moving</span>
+            <div className="seg">
+              <button type="button" className={direction === '' ? 'active' : ''}
+                      onClick={() => setDirection('')}>Either</button>
+              <button type="button" className={direction === 'inflow' ? 'active' : ''}
+                      onClick={() => setDirection('inflow')}>Into it</button>
+              <button type="button" className={direction === 'outflow' ? 'active' : ''}
+                      onClick={() => setDirection('outflow')}>Out of it</button>
+            </div>
+            <span style={{ fontSize: '0.72rem', color: 'var(--faint)' }}>
+              “Money into my brokerage is always Investments” shouldn't also
+              catch money coming back out of it.
+            </span>
+          </div>
+        )}
 
         <button className="btn" onClick={save} disabled={!valid || busy}>
           {busy ? 'Saving…' : 'Save rule'}
